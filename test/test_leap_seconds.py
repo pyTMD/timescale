@@ -47,11 +47,11 @@ def test_count_leap_seconds_scalar():
 def test_tai_utc():
     import numpy as np
     # GPS epoch (1980-01-06) and 2020-01-01
-    assert timescale.time._tai_utc_from_utc(0.0) == 19.0
-    assert timescale.time._tai_utc_from_utc(1.2621888e9) == 37.0
+    assert timescale.time._tai_utc_from_gps(0.0) == 19.0
+    assert timescale.time._tai_utc_from_gps(1.2621888e9) == 37.0
     # before the start of the leap second table (1972-01-01)
-    assert timescale.time._tai_utc_from_utc(-3.0e8) == 0.0
+    assert timescale.time._tai_utc_from_gps(-3.0e8) == 0.0
     # consistent with the count of leap seconds since the GPS epoch
     gps = np.linspace(0, 1.3e9, 101)
-    assert np.all(timescale.time._tai_utc_from_utc(gps) ==
+    assert np.all(timescale.time._tai_utc_from_gps(gps) ==
         19.0 + timescale.time.count_leap_seconds(gps))
