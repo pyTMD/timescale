@@ -1,16 +1,15 @@
-##################
-`Release v0.1.0`__
-##################
+################
+:release:`0.1.0`
+################
 
-* ``feat``: add nominal years to ``Timescale`` class (`#166 <https://github.com/pyTMD/timescale/pull/166>`_)
-* ``refactor``: drop ``setuptools-scm`` dependency (`#168 <https://github.com/pyTMD/timescale/pull/168>`_)
-* ``refactor``: switch input methods to ``classmethods`` (`#171 <https://github.com/pyTMD/timescale/pull/171>`_)
-* ``docs``: switch ``README`` to markdown (`#171 <https://github.com/pyTMD/timescale/pull/171>`_)
-* ``docs``: add Testing section (`#171 <https://github.com/pyTMD/timescale/pull/171>`_)
+* ``feat``: add nominal years to ``Timescale`` class :pull:`166`
+* ``refactor``: drop ``setuptools-scm`` dependency :pull:`168`
+* ``refactor``: switch input methods to ``classmethods`` :pull:`171`
+* ``docs``: switch ``README`` to markdown :pull:`171`
+* ``docs``: add Testing section :pull:`171`
 * ``fix``: add ``pytest-xdist`` to ``auto-update-files.yml``
-* ``feat``: add ``pixi`` build options (`#180 <https://github.com/pyTMD/timescale/pull/180>`_)
-* ``ci``: use ``pixi`` for build (`#180 <https://github.com/pyTMD/timescale/pull/180>`_)
-* ``docs``: use ``pixi`` for build (`#180 <https://github.com/pyTMD/timescale/pull/180>`_)
-* ``ci``: update auto update workflows to use ``pixi`` (`#181 <https://github.com/pyTMD/timescale/pull/181>`_)
+* ``feat``: add ``pixi`` build options :pull:`180`
+* ``ci``: use ``pixi`` for build :pull:`180`
+* ``docs``: use ``pixi`` for build :pull:`180`
+* ``ci``: update auto update workflows to use ``pixi`` :pull:`181`
 
-.. __: https://github.com/pyTMD/timescale/releases/tag/0.1.0

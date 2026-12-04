@@ -1,7 +1,6 @@
-##################
-`Release v0.1.1`__
-##################
+################
+:release:`0.1.1`
+################
 
-* ``feat``: allow conversion to datetime be in different units (`#194 <https://github.com/pyTMD/timescale/pull/194>`_)
+* ``feat``: allow conversion to datetime be in different units :pull:`194`
 
-.. __: https://github.com/pyTMD/timescale/releases/tag/0.1.1
