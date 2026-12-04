@@ -1,11 +1,10 @@
-##################
-`Release v0.0.9`__
-##################
+################
+:release:`0.0.9`
+################
 
-* ``feat``: add approximate TDB time (`#144 <https://github.com/pyTMD/timescale/pull/144>`_)
-* ``fix``: verify Bulletin-A entries are not already in merged file (`#158 <https://github.com/pyTMD/timescale/pull/158>`_)
-* ``fix``: use numpy interp for 2015 convention mean pole values (`#161 <https://github.com/pyTMD/timescale/pull/161>`_)
-* ``feat``: add Besselian year calculation (`#162 <https://github.com/pyTMD/timescale/pull/162>`_)
-* ``test``: compare Besselian years against table 1 from Lieske (1979) (`#162 <https://github.com/pyTMD/timescale/pull/162>`_)
+* ``feat``: add approximate TDB time :pull:`144`
+* ``fix``: verify Bulletin-A entries are not already in merged file :pull:`158`
+* ``fix``: use numpy interp for 2015 convention mean pole values :pull:`161`
+* ``feat``: add Besselian year calculation :pull:`162`
+* ``test``: compare Besselian years against table 1 from Lieske (1979) :pull:`162`
 
-.. __: https://github.com/pyTMD/timescale/releases/tag/0.0.9

@@ -1,13 +1,12 @@
-##################
-`Release v0.0.5`__
-##################
+################
+:release:`0.0.5`
+################
 
-* ``feat``: add shortcut wrapper functions for timescale inputs (`#72 <https://github.com/pyTMD/timescale/pull/72>`_)
-* ``test``: add astronomical time tests (`#76 <https://github.com/pyTMD/timescale/pull/76>`_)
-* ``feat``: added conversions between common epochs and MJD (`#77 <https://github.com/pyTMD/timescale/pull/77>`_)
-* ``docs``: use ``docutils`` instead of ``pkg_resources`` (`#81 <https://github.com/pyTMD/timescale/pull/81>`_)
-* ``feat``: add function for creating from a range (`#87 <https://github.com/pyTMD/timescale/pull/87>`_)
+* ``feat``: add shortcut wrapper functions for timescale inputs :pull:`72`
+* ``test``: add astronomical time tests :pull:`76`
+* ``feat``: added conversions between common epochs and MJD :pull:`77`
+* ``docs``: use ``docutils`` instead of ``pkg_resources`` :pull:`81`
+* ``feat``: add function for creating from a range :pull:`87`
 * ``refactor``: modernize build with ``pyproject.toml``
-* ``feat``: generalize hash function to use any available algorithm (`#91 <https://github.com/pyTMD/timescale/pull/91>`_)
+* ``feat``: generalize hash function to use any available algorithm :pull:`91`
 
-.. __: https://github.com/pyTMD/timescale/releases/tag/0.0.5
