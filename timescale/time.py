@@ -1204,16 +1204,8 @@ class Timescale:
 
     @timescale.utilities.reify
     def tt(self):
-        """Terrestrial Time (TT) as Julian Days
-
-        On or after 1972-01-01: UTC + (TAI - UTC) + 32.184 seconds
-
-        Prior to 1972-01-01: UT1 is approximated as UTC, and
-        TT is UTC + (TT - UT1)
-        """
-        tai_utc, valid = self._tai_utc
-        tt_utc = np.where(valid, (tai_utc + _tt_tai) / self.day, self.tt_ut1)
-        return self.utc + tt_utc
+        """Terrestrial Time (TT) as Julian Days"""
+        return self.MJD + self.tt_ut1 + _jd_mjd
 
     @timescale.utilities.reify
     def tt_ut1(self):
@@ -1574,7 +1566,6 @@ def _tai_utc_from_mjd(MJD: np.ndarray | float):
     # find the last table entry at or before each time
     MJD = np.asarray(MJD, dtype=np.float64)
     index = np.searchsorted(leap_MJD, MJD, side="right")
-    tai_utc = np.full_like(MJD, np.nan)
     # TAI-UTC before the start of the table is 0
     valid = (index > 0) & np.isfinite(MJD)
     tai_utc = np.where(valid, TAI_UTC[index - 1], 0.0)
@@ -1678,6 +1669,8 @@ def _leap_seconds_expiry(contents: str):
     table = np.loadtxt(lines, ndmin=2)
     if (table.shape[0] == 0) or (table.shape[1] != 2):
         raise ValueError("Invalid leap second file: invalid table")
+    if not np.all(np.isfinite(table)):
+        raise ValueError("Invalid leap second file: non-finite values")
     if np.any(np.diff(table[:, 0]) <= 0) or np.any(np.diff(table[:, 1]) < 0):
         raise ValueError("Invalid leap second file: table is not increasing")
     # return the expiration date

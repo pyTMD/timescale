@@ -2,6 +2,7 @@
 u"""
 test_leap_seconds.py (08/2020)
 """
+import re
 import pytest
 import timescale.time
 import timescale.utilities
@@ -55,3 +56,17 @@ def test_tai_utc():
     gps = np.linspace(0, 1.3e9, 101)
     assert np.all(timescale.time._tai_utc_from_gps(gps) ==
         19.0 + timescale.time.count_leap_seconds(gps))
+
+# PURPOSE: reject leap second tables with non-finite values
+@pytest.mark.parametrize("value", ["nan", "inf"])
+def test_leap_seconds_nonfinite(value):
+    FILE = timescale.utilities.get_data_path(['data','leap-seconds.list'])
+    contents = FILE.read_text(encoding="utf8")
+    # bundled table is valid
+    timescale.time._leap_seconds_expiry(contents)
+    # replace the last TAI-UTC value (37 seconds)
+    corrupt = re.sub(r"^(\d+\s+)37(\s)", rf"\g<1>{value}\g<2>",
+        contents, flags=re.MULTILINE)
+    assert corrupt != contents
+    with pytest.raises(ValueError, match="non-finite"):
+        timescale.time._leap_seconds_expiry(corrupt)
