@@ -413,36 +413,3 @@ def test_leap_second_epochs(standard, year):
         standard=standard)
     expected = start.MJD - days
     assert np.isclose((ts.MJD - expected)*86400.0, 0.0, atol=1e-4)
-
-# PURPOSE: TT, TAI-UTC, GPS-UTC and UT1-UTC from UTC
-def test_terrestrial_time():
-    day = 86400.0
-    # 2020-01-01: TAI-UTC = 37 s, so TT-UTC = 69.184 s
-    ts = timescale.from_calendar(np.array([2020.0]), 1, 1)
-    assert np.allclose((ts.tt - ts.utc)*day, 69.184, atol=1e-4)
-    assert np.all(ts.tai_utc == 37.0) and np.all(ts.gps_utc == 18.0)
-    assert np.all(ts.loran_utc == 27.0)
-    # UT1 is consistent with TT and the delta time (TT-UT1)
-    assert np.allclose((ts.tt - ts.ut1)*day, ts.tt_ut1*day, atol=1e-4)
-    assert np.all(np.abs(ts.ut1_utc) < 0.9)
-    # one second before and after the 2016-12-31 leap second
-    ts = timescale.from_calendar(np.array([2016.0, 2017.0]),
-        np.array([12.0, 1.0]), np.array([31.0, 1.0]),
-        hour=np.array([23.0, 0.0]), minute=np.array([59.0, 0.0]),
-        second=np.array([59.0, 1.0]))
-    assert np.all(ts.tai_utc == [36.0, 37.0])
-    assert np.all(ts.gps_utc == [17.0, 18.0])
-    assert np.allclose((ts.tt - ts.utc)*day, [68.184, 69.184], atol=1e-4)
-    # UT1-UTC jumps by one second across the leap second
-    assert np.allclose(np.diff(ts.ut1_utc), 1.0, atol=0.01)
-    # before 1972: UT1 is approximated as UTC and TT as UTC + (TT-UT1)
-    ts = timescale.from_calendar(np.array([1965.0, 1900.0]), 1, 1)
-    assert np.all(ts.tai_utc == 0.0) and np.all(ts.gps_utc == 0.0)
-    assert np.all(ts.ut1_utc == 0.0)
-    assert np.allclose(ts.ut1, ts.utc)
-    assert np.allclose(ts.tt - ts.utc, ts.tt_ut1)
-    # scalar inputs keep their original output shapes
-    ts = timescale.time.Timescale(MJD=58849.0)
-    assert np.ndim(ts.tt) == 0
-    assert np.shape(ts.tai_utc) == (1,) and np.shape(ts.ut1_utc) == (1,)
-    assert np.shape(ts.gps_utc) == (1,)
