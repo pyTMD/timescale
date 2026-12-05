@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """
 utilities.py
-Written by Tyler Sutterley (07/2026)
+Written by Tyler Sutterley (12/2026)
 Download and management utilities for syncing time and auxiliary files
 
 PYTHON DEPENDENCIES:
@@ -11,6 +11,8 @@ PYTHON DEPENDENCIES:
         https://dateutil.readthedocs.io/en/stable/
 
 UPDATE HISTORY:
+    Updated 12/2026: verify SSL certificates and hostnames by default
+        add timeout to ftp connection check and close the connection
     Updated 07/2026: added basic HTML representation for classes
     Updated 05/2026: added function to get the github url of an item
         added keyword arguments to allow for encrypted ftp connections
@@ -271,13 +273,15 @@ def dependency_available(
     available : bool
         Whether the module is installed
     """
+    from packaging.version import Version
+
     # check if module is available
     if importlib.util.find_spec(name) is None:
         return False
     # check if the version is greater than the minimum required
     if minversion is not None:
         version = importlib.metadata.version(name)
-        return version >= minversion
+        return Version(version) >= Version(minversion)
     # return if both checks are passed
     return True
 
@@ -633,6 +637,7 @@ def check_ftp_connection(
     username: str | None = None,
     password: str | None = None,
     encrypted: bool = False,
+    timeout: int | None = 20,
 ):
     """
     Check internet connection with ``ftp`` host
@@ -647,26 +652,33 @@ def check_ftp_connection(
         ``ftp`` password
     encrypted: bool, default False
         Use an encrypted (TLS) connection
+    timeout: int or NoneType, default 20
+        Timeout in seconds for blocking operations
     """
     # attempt to connect to ftp host
+    f = None
     try:
         if encrypted:
             # use an encrypted (TLS) connection
-            f = ftplib.FTP_TLS(HOST)
+            f = ftplib.FTP_TLS(HOST, timeout=timeout)
             f.login(username, password)
             f.prot_p()
         else:
             # use an unencrypted connection
-            f = ftplib.FTP(HOST)
+            f = ftplib.FTP(HOST, timeout=timeout)
             f.login(username, password)
         # try sending a no-op command
         f.voidcmd("NOOP")
-    except IOError:
-        raise RuntimeError("Check internet connection")
-    except ftplib.error_perm:
-        raise RuntimeError("Check login credentials")
+    except ftplib.error_perm as exc:
+        raise RuntimeError("Check login credentials") from exc
+    except (IOError, EOFError, ftplib.Error) as exc:
+        raise RuntimeError("Check internet connection") from exc
     else:
         return True
+    finally:
+        # close the ftp connection
+        if f is not None:
+            f.close()
 
 
 # PURPOSE: list a directory on a ftp host
@@ -877,15 +889,35 @@ def from_ftp(
 
 
 def _create_default_ssl_context() -> ssl.SSLContext:
-    """Creates the default ``SSL`` context"""
+    """
+    Creates the default ``SSL`` context
+
+    Verifies server certificates and hostnames using the system
+    certificate store and, if installed, the ``certifi`` bundle
+    """
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     _set_ssl_context_options(context)
     context.options |= ssl.OP_NO_COMPRESSION
+    # load the system certification authority certificates
+    context.load_default_certs()
+    # add the certifi bundle if available (e.g. python.org builds on macOS)
+    try:
+        import certifi
+    except ImportError:
+        pass
+    else:
+        context.load_verify_locations(cafile=certifi.where())
     return context
 
 
 def _create_ssl_context_no_verify() -> ssl.SSLContext:
-    """Creates an ``SSL`` context for unverified connections"""
+    """
+    Creates an ``SSL`` context for unverified connections
+
+    Warning: disables certificate and hostname verification.
+    Only pass this context explicitly for hosts that are known to
+    have certificate problems, and never with credentials
+    """
     context = _create_default_ssl_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
@@ -903,8 +935,8 @@ def _set_ssl_context_options(context: ssl.SSLContext) -> None:
         context.options |= ssl.OP_NO_TLSv1_1
 
 
-# default ssl context
-_default_ssl_context = _create_ssl_context_no_verify()
+# default ssl context (verifies certificates and hostnames)
+_default_ssl_context = _create_default_ssl_context()
 
 
 # PURPOSE: check connection with http host

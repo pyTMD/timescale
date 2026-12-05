@@ -49,3 +49,13 @@ def test_token(username, password):
     assert (token['access_token'] in access_tokens)
     # revoke the access token
     timescale.utilities.revoke_token(token['access_token'], build=False)
+
+# PURPOSE: default SSL context verifies certificates and hostnames
+def test_default_ssl_context():
+    import ssl
+    context = timescale.utilities._default_ssl_context
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname
+    # unverified context is only available as an explicit option
+    context = timescale.utilities._create_ssl_context_no_verify()
+    assert context.verify_mode == ssl.CERT_NONE

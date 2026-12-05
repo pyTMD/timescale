@@ -364,3 +364,52 @@ def test_update_delta_time(username, password):
     delta_time_files.append('merged_deltat.data')
     for FILE in delta_time_files:
         assert timescale.utilities.get_data_path(['data',FILE]).exists()
+
+# PURPOSE: TAI and LORAN delta times with epochs prior to 1980
+@pytest.mark.parametrize("standard", ["TAI", "LORAN"])
+def test_tai_loran_epochs(standard):
+    # UTC 2020-01-01T00:00:00 (TAI-UTC = 37 seconds)
+    expected = timescale.from_calendar(2020, 1, 1)
+    # elapsed seconds since 1958-01-01 (when TAI-UTC was 0)
+    epoch = (1958, 1, 1, 0, 0, 0)
+    days = expected.MJD - timescale.time.convert_calendar_dates(1958, 1, 1,
+        epoch=timescale.time._mjd_epoch)
+    delta_time = days*86400.0 + 37.0
+    ts = timescale.from_deltatime(delta_time, epoch=epoch, standard=standard)
+    assert np.isclose((ts.MJD - expected.MJD)*86400.0, 0.0, atol=1e-4)
+    # epochs after 1980 are unchanged: 2000-01-01 to 2020-01-01 (5 leaps)
+    epoch = (2000, 1, 1, 0, 0, 0)
+    days = expected.MJD - timescale.time.convert_calendar_dates(2000, 1, 1,
+        epoch=timescale.time._mjd_epoch)
+    ts = timescale.from_deltatime(days*86400.0 + 5.0, epoch=epoch,
+        standard=standard)
+    assert np.isclose((ts.MJD - expected.MJD)*86400.0, 0.0, atol=1e-4)
+
+# PURPOSE: GPS, TAI and LORAN delta times from epochs at leap seconds
+@pytest.mark.parametrize("standard", ["GPS", "TAI", "LORAN"])
+@pytest.mark.parametrize("year", [1972, 1973, 1981, 2017])
+def test_leap_second_epochs(standard, year):
+    # GPS time only counts leap seconds after 1980-01-06
+    if (standard == "GPS") and (year < 1980):
+        pytest.skip("no GPS leap seconds before 1980")
+    # epochs at the start of a year with a leap second at the start
+    # (or at the start of the leap second table for 1972)
+    month = 7 if (year == 1981) else 1
+    epoch = (year, month, 1, 0, 0, 0)
+    start = timescale.from_calendar(year, month, 1)
+    # no leap seconds occur within the next 60 seconds
+    delta_time = np.array([0.0, 30.0, 40.0, 60.0])
+    ts = timescale.from_deltatime(delta_time, epoch=epoch, standard=standard)
+    elapsed = (ts.MJD - start.MJD)*86400.0
+    assert np.allclose(elapsed, delta_time, atol=1e-4)
+    # one leap second occurs within the six months before the epoch
+    days = start.MJD - timescale.time.convert_calendar_dates(
+        year - 1 if (month == 1) else year, 7 if (month == 1) else 1, 1,
+        epoch=timescale.time._mjd_epoch)
+    if (standard != "GPS") and (year == 1972):
+        # the first table entry is not a leap second (TAI-UTC = 10 s)
+        pytest.skip("start of the leap second table")
+    ts = timescale.from_deltatime(-days*86400.0 - 1.0, epoch=epoch,
+        standard=standard)
+    expected = start.MJD - days
+    assert np.isclose((ts.MJD - expected)*86400.0, 0.0, atol=1e-4)
