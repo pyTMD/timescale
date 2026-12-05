@@ -89,6 +89,7 @@ pixi shell
 - [dateutil: powerful extensions to datetime](https://dateutil.readthedocs.io/en/stable/)
 - [lxml: processing XML and HTML in Python](https://pypi.python.org/pypi/lxml)
 - [numpy: Scientific Computing Tools For Python](https://www.numpy.org)
+- [packaging: Reusable core utilities for Python packages](https://packaging.pypa.io/en/stable/)
 - [scipy: Scientific Tools for Python](https://www.scipy.org/)
 
 ## Download

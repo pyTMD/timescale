@@ -19,10 +19,6 @@ UPDATE HISTORY:
     Updated 12/2026: count_leap_seconds accepts scalar inputs
         use full TAI-UTC history for TAI and LORAN delta times
         check leap second file expiration once per session and warn
-        calculate TT from UTC and TAI-UTC rather than from (TT - UT1)
-        approximate UT1 as UTC prior to the leap second table (1972)
-        calculate TAI-UTC and GPS-UTC directly from UTC
-        only replace leap second file with valid and newer versions
     Updated 08/2026: add microsecond as option to from_calendar
     Updated 07/2026: add HTML representations of Timescale and Calendar
         added attributes for tai_utc and loran_utc
@@ -849,56 +845,43 @@ class Timescale:
         """
         # assert delta time is an array
         delta_time = np.atleast_1d(delta_time)
+        # modified Julian Days (MJD) for the epoch
+        MJD_Epoch = convert_delta_time(
+            0.0,
+            epoch1=epoch,
+            epoch2=_mjd_epoch,
+            scale=(1.0 / 86400.0),
+        )
         # calculate leap seconds if specified
+        if standard.upper() in ("GPS", "LORAN", "TAI"):
+            # GPS time of the epoch (seconds)
+            GPS_Epoch_Time = (MJD_Epoch - _mjd_gps) * 86400.0
+            # find the number of leap seconds at the epoch
+            tai_utc_epoch, _ = _tai_utc_from_mjd(MJD_Epoch)
         if standard.upper() == "GPS":
-            GPS_Epoch_Time = convert_delta_time(
-                0, epoch1=epoch, epoch2=_gps_epoch, scale=1.0
-            )
-            GPS_Time = convert_delta_time(
-                delta_time, epoch1=epoch, epoch2=_gps_epoch, scale=1.0
-            )
+            # convert leap seconds to seconds between GPS and UTC time
+            # truncate leap seconds to zero at the GPS epoch (1980-01-06)
+            gps_utc_epoch = np.maximum(tai_utc_epoch - _tai_gps, 0.0)
+            # GPS time for each delta time
+            GPS_Time = GPS_Epoch_Time + gps_utc_epoch + delta_time
             # calculate difference in leap seconds from start of epoch
-            leaps = count_leap_seconds(GPS_Time) - count_leap_seconds(
-                np.atleast_1d(GPS_Epoch_Time)
-            )
-        elif standard.upper() == "LORAN":
-            # LORAN time is ahead of GPS time by 9 seconds
-            GPS_Epoch_Time = convert_delta_time(
-                -9.0, epoch1=epoch, epoch2=_gps_epoch, scale=1.0
-            )
-            GPS_Time = convert_delta_time(
-                delta_time - 9.0, epoch1=epoch, epoch2=_gps_epoch, scale=1.0
-            )
-            # calculate difference in leap seconds from start of epoch
-            # using the full TAI-UTC history (including prior to 1980)
-            leaps = _tai_utc_from_gps(GPS_Time) - _tai_utc_from_gps(
-                np.atleast_1d(GPS_Epoch_Time)
-            )
-        elif standard.upper() == "TAI":
+            leaps = count_leap_seconds(GPS_Time) - gps_utc_epoch
+        elif standard.upper() in ("LORAN", "TAI"):
             # TAI time is ahead of GPS time by 19 seconds
-            GPS_Epoch_Time = convert_delta_time(
-                -19.0, epoch1=epoch, epoch2=_gps_epoch, scale=1.0
-            )
-            GPS_Time = convert_delta_time(
-                delta_time - 19.0, epoch1=epoch, epoch2=_gps_epoch, scale=1.0
-            )
+            # LORAN time is ahead of GPS time by 9 seconds
+            # (LORAN and TAI times are separated by a fixed offset)
+            GPS_Time = GPS_Epoch_Time + tai_utc_epoch - _tai_gps + delta_time
             # calculate difference in leap seconds from start of epoch
             # using the full TAI-UTC history (including prior to 1980)
-            leaps = _tai_utc_from_gps(GPS_Time) - _tai_utc_from_gps(
-                np.atleast_1d(GPS_Epoch_Time)
-            )
+            leaps = _tai_utc_from_gps(GPS_Time) - tai_utc_epoch
         elif standard.upper() == "GLONASS":
             # GLONASS time is ahead of UTC time by 3 hours
             leaps = 3.0 * 3600.0
         else:
             leaps = 0.0
         # convert time to days relative to Modified Julian days in UTC
-        MJD = convert_delta_time(
-            delta_time - leaps,
-            epoch1=epoch,
-            epoch2=_mjd_epoch,
-            scale=(1.0 / 86400.0),
-        )
+        MJD = MJD_Epoch + (delta_time - leaps) / 86400.0
+        # return a Timescale object
         return cls(MJD=MJD, leaps=leaps)
 
     @classmethod
@@ -1187,9 +1170,7 @@ class Timescale:
         Difference between TAI and UTC time and if the time is within
         the leap second table (on or after 1972-01-01)
         """
-        # UTC seconds since the GPS epoch (not counting leap seconds)
-        UTC_Time = (self.utc - _jd_gps) * self.day
-        return _tai_utc_from_utc(UTC_Time)
+        return _tai_utc_from_mjd(self.MJD)
 
     @timescale.utilities.reify
     def tdb(self):
@@ -1563,43 +1544,43 @@ def _tai_utc_from_gps(GPS_Time: np.ndarray | float):
     GPS_Time = np.asarray(GPS_Time, dtype=np.float64)
     index = np.searchsorted(leap_GPS, GPS_Time, side="right")
     # TAI-UTC before the start of the table is 0
-    tai_utc = np.where(index > 0, TAI_UTC[np.maximum(index - 1, 0)], 0.0)
-    # invalid times have no leap seconds (as in count_leap_seconds)
-    tai_utc = np.where(np.isnan(GPS_Time), 0.0, tai_utc)
+    # invalid times have no leap seconds
+    valid = (index > 0) & np.isfinite(GPS_Time)
+    tai_utc = np.where(valid, TAI_UTC[index - 1], 0.0)
     # return as a scalar if a scalar was input
     return tai_utc if tai_utc.ndim else tai_utc.item()
 
 
-# PURPOSE: get the difference between TAI and UTC for each UTC time
-def _tai_utc_from_utc(UTC_Time: np.ndarray | float):
+# PURPOSE: get the difference between TAI and UTC for each MJD
+def _tai_utc_from_mjd(MJD: np.ndarray | float):
     """
     Gets the difference between TAI and UTC (``TAI - UTC``) in seconds
-    for a given UTC time using the full leap second table
+    for a given Modified Julian Day (MJD)
 
     Parameters
     ----------
-    UTC_Time: np.ndarray or float
-        UTC seconds since January 6, 1980 at 00:00:00
-        (not counting leap seconds)
+    MJD: np.ndarray or float
+        Modified Julian Day (days since 1858-11-17T00:00:00)
 
     Returns
     -------
     tai_utc: np.ndarray
-        difference between TAI and UTC in seconds (0 prior to 1972-01-01)
+        difference between TAI and UTC in seconds
     valid: np.ndarray
-        time is within the leap second table (on or after 1972-01-01)
+        time is within the leap second table
     """
     # UTC times of the entries in the leap second table and TAI-UTC values
-    _, TAI_UTC, leap_UTC = _read_leap_seconds()
+    _, TAI_UTC, leap_MJD = _read_leap_seconds()
     # find the last table entry at or before each time
-    UTC_Time = np.asarray(UTC_Time, dtype=np.float64)
-    index = np.searchsorted(leap_UTC, UTC_Time, side="right")
-    valid = index > 0
+    MJD = np.asarray(MJD, dtype=np.float64)
+    index = np.searchsorted(leap_MJD, MJD, side="right")
+    tai_utc = np.full_like(MJD, np.nan)
     # TAI-UTC before the start of the table is 0
-    tai_utc = np.where(valid, TAI_UTC[np.maximum(index - 1, 0)], 0.0)
+    valid = (index > 0) & np.isfinite(MJD)
+    tai_utc = np.where(valid, TAI_UTC[index - 1], 0.0)
     # propagate invalid times
-    tai_utc = np.where(np.isnan(UTC_Time), np.nan, tai_utc)
-    return (tai_utc, valid)
+    tai_utc = np.where(np.isnan(MJD), np.nan, tai_utc)
+    return tai_utc, valid
 
 
 # PURPOSE: Define GPS leap seconds
@@ -1647,9 +1628,8 @@ def _read_leap_seconds():
         GPS seconds of each entry in the leap second table
     TAI_UTC: np.ndarray
         difference between TAI and UTC in seconds after each entry
-    leap_UTC: np.ndarray
-        UTC time of each entry in the leap second table
-        as seconds since 1980-01-06T00:00:00 (not counting leap seconds)
+    leap_MJD: np.ndarray
+        Modified Julian date of each entry in the leap second table
     """
     global _leap_seconds_checked
     # check that leap seconds file is still valid
@@ -1663,15 +1643,14 @@ def _read_leap_seconds():
     leap_GPS = convert_delta_time(
         leap_NTP + TAI_UTC - _tai_gps - 1, epoch1=_ntp_epoch, epoch2=_gps_epoch
     )
-    # convert UTC times of the table entries from NTP to GPS epoch
-    leap_UTC = convert_delta_time(
-        leap_NTP, epoch1=_ntp_epoch, epoch2=_gps_epoch
-    )
-    # return the GPS and UTC times of the table entries and TAI-UTC values
+    # MJD: The Modified Julian Day number
+    # from the header text: MJD = leap_NTP/86400 + 15020
+    leap_MJD = leap_NTP / 86400.0 + 15020.0
+    # return the GPS times and MJD of the table entries and TAI-UTC values
     return (
         leap_GPS.astype(np.float64),
         TAI_UTC.astype(np.float64),
-        leap_UTC.astype(np.float64),
+        leap_MJD.astype(np.float64),
     )
 
 
