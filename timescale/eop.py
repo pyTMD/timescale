@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """
 eop.py
-Written by Tyler Sutterley (09/2026)
+Written by Tyler Sutterley (12/2026)
 Utilities for maintaining and calculating Earth Orientation Parameters (EOP)
 
 PYTHON DEPENDENCIES:
@@ -14,6 +14,8 @@ PROGRAM DEPENDENCIES:
     utilities.py: download and management utilities for syncing files
 
 UPDATE HISTORY:
+    Updated 12/2026: fix traceback logging when trying mirror servers
+        fix validity flags for 2015 mean pole outside of table dates
     Updated 09/2026: added option to output nutation angles from daily EOP files
     Updated 05/2026: added function to check if local finals file is still valid
     Updated 02/2026: added argument to include predicted EOP values from finals
@@ -76,8 +78,8 @@ def update_mean_pole(verbose: bool = False, mode: oct = 0o775):
         timescale.utilities.from_ftp(
             HOST, timeout=20, local=LOCAL, hash=HASH, verbose=verbose, mode=mode
         )
-    except Exception as exc:
-        logging.debug(traceback.format_exc(exc))
+    except Exception:
+        logging.debug(traceback.format_exc())
         pass
     else:
         return
@@ -88,8 +90,8 @@ def update_mean_pole(verbose: bool = False, mode: oct = 0o775):
         timescale.utilities.from_http(
             HOST, timeout=20, local=LOCAL, hash=HASH, verbose=verbose, mode=mode
         )
-    except Exception as exc:
-        logging.debug(traceback.format_exc(exc))
+    except Exception:
+        logging.debug(traceback.format_exc())
         pass
     else:
         return
@@ -391,7 +393,7 @@ def iers_mean_pole(input_epoch: np.ndarray, convention: str = "2018", **kwargs):
             - ``'2015'``
             - ``'Desai'``
             - ``'2018'``
-    input_file: str or pathlib.Path
+    file: str or pathlib.Path
         Full path to mean-pole.tab file provided by IERS
     fill_value: float, default np.nan
         Value for invalid flags
@@ -421,8 +423,8 @@ def iers_mean_pole(input_epoch: np.ndarray, convention: str = "2018", **kwargs):
         (ii,) = np.nonzero((table[:, 0] >= 1971) & ((table[:, 0] % 1) == 0.0))
         table = np.copy(table[ii, :])
     # allocate for output arrays
-    x = np.full_like(input_epoch, kwargs["fill_value"])
-    y = np.full_like(input_epoch, kwargs["fill_value"])
+    x = np.full_like(input_epoch, kwargs["fill_value"], dtype=float)
+    y = np.full_like(input_epoch, kwargs["fill_value"], dtype=float)
     flag = np.zeros_like(input_epoch, dtype=bool)
     for t, epoch in enumerate(input_epoch):
         # Conventional mean pole model in IERS Conventions 2003
@@ -468,7 +470,9 @@ def iers_mean_pole(input_epoch: np.ndarray, convention: str = "2018", **kwargs):
                 left=kwargs["fill_value"],
                 right=kwargs["fill_value"],
             )
-            flag[t] = x[t] != kwargs["fill_value"]
+            # valid if the epoch is within the dates of the table
+            # (comparing with fill_value fails for the default NaN)
+            flag[t] = (epoch >= table[0, 0]) & (epoch <= table[-1, 0])
         # Secular pole model in Desai et al. (2015)
         elif convention == "Desai":
             # calculate secular pole using equation 10a/b of Desai (2015)
