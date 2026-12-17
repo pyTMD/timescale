@@ -24,6 +24,7 @@ This software is also dependent on other commonly used Python packages:
 - `dateutil: powerful extensions to datetime <https://dateutil.readthedocs.io/en/stable/>`_
 - `lxml: processing XML and HTML in Python <https://pypi.python.org/pypi/lxml>`_
 - `numpy: Scientific Computing Tools For Python <https://www.numpy.org>`_
+- `packaging: Reusable core utilities for Python packages <https://packaging.pypa.io/en/stable/>`_
 - `scipy: Scientific Tools for Python <https://www.scipy.org/>`_
 
 Data Citations

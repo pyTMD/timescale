@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """
 time.py
-Written by Tyler Sutterley (08/2026)
+Written by Tyler Sutterley (12/2026)
 Utilities for calculating time operations
 
 PYTHON DEPENDENCIES:
@@ -16,6 +16,9 @@ PROGRAM DEPENDENCIES:
     utilities.py: download and management utilities for syncing files
 
 UPDATE HISTORY:
+    Updated 12/2026: count_leap_seconds accepts scalar inputs
+        use full TAI-UTC history for TAI and LORAN delta times
+        check leap second file expiration once per session and warn
     Updated 08/2026: add microsecond as option to from_calendar
     Updated 07/2026: add HTML representations of Timescale and Calendar
         added attributes for tai_utc and loran_utc
@@ -83,6 +86,7 @@ import copy
 import logging
 import pathlib
 import warnings
+import posixpath
 import datetime
 import traceback
 import numpy as np
@@ -167,6 +171,10 @@ _mjd_tide = 48622
 _mjd_j2000 = 51544.5
 _mjd_atlas_sdp = 58119
 _mjd_serial = _jd_serial - _jd_mjd
+# dynamic time (TT) is ahead of TAI by 32.184 seconds
+_tt_tai = 32.184
+# TAI time is ahead of GPS by 19 seconds
+_tai_gps = 19.0
 
 
 # PURPOSE: parse a date string and convert to a datetime object in UTC
@@ -837,54 +845,43 @@ class Timescale:
         """
         # assert delta time is an array
         delta_time = np.atleast_1d(delta_time)
+        # modified Julian Days (MJD) for the epoch
+        MJD_Epoch = convert_delta_time(
+            0.0,
+            epoch1=epoch,
+            epoch2=_mjd_epoch,
+            scale=(1.0 / 86400.0),
+        )
         # calculate leap seconds if specified
+        if standard.upper() in ("GPS", "LORAN", "TAI"):
+            # GPS time of the epoch (seconds)
+            GPS_Epoch_Time = (MJD_Epoch - _mjd_gps) * 86400.0
+            # find the number of leap seconds at the epoch
+            tai_utc_epoch, _ = _tai_utc_from_mjd(MJD_Epoch)
         if standard.upper() == "GPS":
-            GPS_Epoch_Time = convert_delta_time(
-                0, epoch1=epoch, epoch2=_gps_epoch, scale=1.0
-            )
-            GPS_Time = convert_delta_time(
-                delta_time, epoch1=epoch, epoch2=_gps_epoch, scale=1.0
-            )
+            # convert leap seconds to seconds between GPS and UTC time
+            # truncate leap seconds to zero at the GPS epoch (1980-01-06)
+            gps_utc_epoch = np.maximum(tai_utc_epoch - _tai_gps, 0.0)
+            # GPS time for each delta time
+            GPS_Time = GPS_Epoch_Time + gps_utc_epoch + delta_time
             # calculate difference in leap seconds from start of epoch
-            leaps = count_leap_seconds(GPS_Time) - count_leap_seconds(
-                np.atleast_1d(GPS_Epoch_Time)
-            )
-        elif standard.upper() == "LORAN":
-            # LORAN time is ahead of GPS time by 9 seconds
-            GPS_Epoch_Time = convert_delta_time(
-                -9.0, epoch1=epoch, epoch2=_gps_epoch, scale=1.0
-            )
-            GPS_Time = convert_delta_time(
-                delta_time - 9.0, epoch1=epoch, epoch2=_gps_epoch, scale=1.0
-            )
-            # calculate difference in leap seconds from start of epoch
-            leaps = count_leap_seconds(GPS_Time) - count_leap_seconds(
-                np.atleast_1d(GPS_Epoch_Time)
-            )
-        elif standard.upper() == "TAI":
+            leaps = count_leap_seconds(GPS_Time) - gps_utc_epoch
+        elif standard.upper() in ("LORAN", "TAI"):
             # TAI time is ahead of GPS time by 19 seconds
-            GPS_Epoch_Time = convert_delta_time(
-                -19.0, epoch1=epoch, epoch2=_gps_epoch, scale=1.0
-            )
-            GPS_Time = convert_delta_time(
-                delta_time - 19.0, epoch1=epoch, epoch2=_gps_epoch, scale=1.0
-            )
+            # LORAN time is ahead of GPS time by 9 seconds
+            # (LORAN and TAI times are separated by a fixed offset)
+            GPS_Time = GPS_Epoch_Time + tai_utc_epoch - _tai_gps + delta_time
             # calculate difference in leap seconds from start of epoch
-            leaps = count_leap_seconds(GPS_Time) - count_leap_seconds(
-                np.atleast_1d(GPS_Epoch_Time)
-            )
+            # using the full TAI-UTC history (including prior to 1980)
+            leaps = _tai_utc_from_gps(GPS_Time) - tai_utc_epoch
         elif standard.upper() == "GLONASS":
             # GLONASS time is ahead of UTC time by 3 hours
             leaps = 3.0 * 3600.0
         else:
             leaps = 0.0
         # convert time to days relative to Modified Julian days in UTC
-        MJD = convert_delta_time(
-            delta_time - leaps,
-            epoch1=epoch,
-            epoch2=_mjd_epoch,
-            scale=(1.0 / 86400.0),
-        )
+        MJD = MJD_Epoch + (delta_time - leaps) / 86400.0
+        # return a Timescale object
         return cls(MJD=MJD, leaps=leaps)
 
     @classmethod
@@ -1118,15 +1115,12 @@ class Timescale:
 
     @timescale.utilities.reify
     def gps_utc(self):
-        """Leap seconds between GPS and UTC time"""
-        # dynamic time is ahead of TAI by 32.184 seconds
-        _tt_tai = 32.184
-        # TAI time is ahead of GPS by 19 seconds
-        _tai_gps = 19.0
-        # convert from dynamic time to TAI
-        TAI = np.atleast_1d(self.tt - _jd_gps) * self.day - _tt_tai
-        # calculate the number of leap seconds
-        return count_leap_seconds(TAI - _tai_gps)
+        """Leap seconds between GPS and UTC time
+
+        0 prior to the GPS epoch (1980-01-06)
+        """
+        # GPS-UTC is TAI-UTC minus the 19 second offset between TAI and GPS
+        return np.maximum(self.tai_utc - _tai_gps, 0.0)
 
     @timescale.utilities.reify
     def gps_week(self):
@@ -1164,18 +1158,19 @@ class Timescale:
 
     @timescale.utilities.reify
     def tai_utc(self):
-        """Leap seconds between TAI and UTC time"""
-        # dynamic time is ahead of TAI by 32.184 seconds
-        _tt_tai = 32.184
-        # TAI time is ahead of GPS by 19 seconds
-        _tai_gps = 19.0
-        # number of leap seconds at the start of the GPS epoch
-        _leaps_gps = 10.0
-        # convert from dynamic time to TAI
-        TAI = np.atleast_1d(self.tt - _jd_gps) * self.day - _tt_tai
-        # calculate the number of leap seconds
-        leaps = count_leap_seconds(TAI - _tai_gps, truncate=False)
-        return leaps - _leaps_gps + _tai_gps
+        """Leap seconds between TAI and UTC time
+
+        0 prior to the start of the leap second table (1972-01-01)
+        """
+        return np.atleast_1d(self._tai_utc[0])
+
+    @timescale.utilities.reify
+    def _tai_utc(self):
+        """
+        Difference between TAI and UTC time and if the time is within
+        the leap second table (on or after 1972-01-01)
+        """
+        return _tai_utc_from_mjd(self.MJD)
 
     @timescale.utilities.reify
     def tdb(self):
@@ -1225,13 +1220,15 @@ class Timescale:
         """
         Difference between universal time (UT1) and
         coordinated universal time (UTC)
+
+        Approximated as 0 prior to 1972-01-01
         """
-        # dynamic time is ahead of TAI by 32.184 seconds
-        _tt_tai = 32.184
+        tai_utc, valid = self._tai_utc
         # convert from delta times back to seconds
         _tt_ut1 = self.day * self.tt_ut1
         # recalculate UT1-UTC (seconds)
-        return _tt_tai + self.tai_utc - _tt_ut1
+        ut1_utc = np.where(valid, _tt_tai + tai_utc - _tt_ut1, 0.0)
+        return np.atleast_1d(ut1_utc)
 
     @timescale.utilities.reify
     def T(self):
@@ -1507,14 +1504,74 @@ def count_leap_seconds(GPS_Time: np.ndarray | float, truncate: bool = True):
     # get the valid leap seconds
     leaps = get_leap_seconds(truncate=truncate)
     # number of leap seconds prior to GPS_Time
-    n_leaps = np.zeros_like(GPS_Time, dtype=np.float64)
-    for i, leap in enumerate(leaps):
-        count = np.count_nonzero(GPS_Time >= leap)
-        if count > 0:
-            indices = np.nonzero(GPS_Time >= leap)
-            n_leaps[indices] += 1.0
+    # (comparisons with NaN are False, so invalid times have no leaps)
+    GPS_Time = np.asarray(GPS_Time, dtype=np.float64)
+    n_leaps = np.zeros(GPS_Time.shape, dtype=np.float64)
+    for leap in leaps:
+        n_leaps += GPS_Time >= leap
     # return the number of leap seconds for converting to UTC
-    return n_leaps
+    # (as a scalar if a scalar was input)
+    return n_leaps if n_leaps.ndim else n_leaps.item()
+
+
+# PURPOSE: get the difference between TAI and UTC for each GPS time
+def _tai_utc_from_gps(GPS_Time: np.ndarray | float):
+    """
+    Gets the difference between TAI and UTC (``TAI - UTC``) in seconds
+    for a given GPS time using the full leap second table
+
+    Parameters
+    ----------
+    GPS_Time: np.ndarray or float
+        seconds since January 6, 1980 at 00:00:00
+
+    Returns
+    -------
+    tai_utc: np.ndarray or float
+        difference between TAI and UTC in seconds
+    """
+    # GPS times of the entries in the leap second table and TAI-UTC values
+    leap_GPS, TAI_UTC, _ = _read_leap_seconds()
+    # find the last table entry at or before each time
+    GPS_Time = np.asarray(GPS_Time, dtype=np.float64)
+    index = np.searchsorted(leap_GPS, GPS_Time, side="right")
+    # TAI-UTC before the start of the table is 0
+    # invalid times have no leap seconds
+    valid = (index > 0) & np.isfinite(GPS_Time)
+    tai_utc = np.where(valid, TAI_UTC[index - 1], 0.0)
+    # return as a scalar if a scalar was input
+    return tai_utc if tai_utc.ndim else tai_utc.item()
+
+
+# PURPOSE: get the difference between TAI and UTC for each MJD
+def _tai_utc_from_mjd(MJD: np.ndarray | float):
+    """
+    Gets the difference between TAI and UTC (``TAI - UTC``) in seconds
+    for a given Modified Julian Day (MJD)
+
+    Parameters
+    ----------
+    MJD: np.ndarray or float
+        Modified Julian Day (days since 1858-11-17T00:00:00)
+
+    Returns
+    -------
+    tai_utc: np.ndarray
+        difference between TAI and UTC in seconds
+    valid: np.ndarray
+        time is within the leap second table
+    """
+    # UTC times of the entries in the leap second table and TAI-UTC values
+    _, TAI_UTC, leap_MJD = _read_leap_seconds()
+    # find the last table entry at or before each time
+    MJD = np.asarray(MJD, dtype=np.float64)
+    index = np.searchsorted(leap_MJD, MJD, side="right")
+    # TAI-UTC before the start of the table is 0
+    valid = (index > 0) & np.isfinite(MJD)
+    tai_utc = np.where(valid, TAI_UTC[index - 1], 0.0)
+    # propagate invalid times
+    tai_utc = np.where(np.isnan(MJD), np.nan, tai_utc)
+    return tai_utc, valid
 
 
 # PURPOSE: Define GPS leap seconds
@@ -1532,28 +1589,7 @@ def get_leap_seconds(truncate: bool = True):
     leap_GPS: float
         GPS seconds when leap seconds occurred
     """
-    leap_secs = timescale.utilities.get_data_path(["data", "leap-seconds.list"])
-    # find line with file expiration as delta time
-    with leap_secs.open(mode="r", encoding="utf8") as fid:
-        (secs,) = [
-            re.findall(r"\d+", i).pop()
-            for i in fid.read().splitlines()
-            if re.match(r"^(?=#@)", i)
-        ]
-    # check that leap seconds file is still valid
-    network_time = datetime.datetime(*_ntp_epoch)
-    expiry = network_time + datetime.timedelta(seconds=int(secs))
-    today = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
-    update_leap_seconds() if (expiry < today) else None
-    # get leap seconds
-    leap_UTC, TAI_UTC = np.loadtxt(leap_secs).T
-    # TAI time is ahead of GPS by 19 seconds
-    TAI_GPS = 19.0
-    # convert leap second epochs from NTP to GPS
-    # convert from time of 2nd leap second to time of 1st leap second
-    leap_GPS = convert_delta_time(
-        leap_UTC + TAI_UTC - TAI_GPS - 1, epoch1=_ntp_epoch, epoch2=_gps_epoch
-    )
+    leap_GPS, _, _ = _read_leap_seconds()
     # return the GPS times of leap second occurrence
     if truncate:
         return leap_GPS[leap_GPS >= 0].astype(np.float64)
@@ -1561,9 +1597,126 @@ def get_leap_seconds(truncate: bool = True):
         return leap_GPS.astype(np.float64)
 
 
+# leap second file distributed with timescale
+_leap_seconds_file = timescale.utilities.get_data_path(
+    ["data", "leap-seconds.list"]
+)
+# check if the leap second file has expired only once per session
+_leap_seconds_checked = False
+
+
+# PURPOSE: read the leap second table
+def _read_leap_seconds():
+    """
+    Reads the leap second table
+
+    Checks once per session if the leap second file has expired,
+    attempting to update the file if it has
+
+    Returns
+    -------
+    leap_GPS: np.ndarray
+        GPS seconds of each entry in the leap second table
+    TAI_UTC: np.ndarray
+        difference between TAI and UTC in seconds after each entry
+    leap_MJD: np.ndarray
+        Modified Julian date of each entry in the leap second table
+    """
+    global _leap_seconds_checked
+    # check that leap seconds file is still valid
+    if not _leap_seconds_checked:
+        _leap_seconds_checked = True
+        _check_leap_seconds(_leap_seconds_file)
+    # get leap seconds
+    leap_NTP, TAI_UTC = np.loadtxt(_leap_seconds_file).T
+    # convert leap second epochs from NTP to GPS
+    # convert from time of 2nd leap second to time of 1st leap second
+    leap_GPS = convert_delta_time(
+        leap_NTP + TAI_UTC - _tai_gps - 1, epoch1=_ntp_epoch, epoch2=_gps_epoch
+    )
+    # MJD: The Modified Julian Day number
+    # from the header text: MJD = leap_NTP/86400 + 15020
+    leap_MJD = leap_NTP / 86400.0 + 15020.0
+    # return the GPS times and MJD of the table entries and TAI-UTC values
+    return (
+        leap_GPS.astype(np.float64),
+        TAI_UTC.astype(np.float64),
+        leap_MJD.astype(np.float64),
+    )
+
+
+# PURPOSE: get the expiration date of a leap second file
+def _leap_seconds_expiry(contents: str):
+    """
+    Parses and validates the contents of a leap second file
+
+    Parameters
+    ----------
+    contents: str
+        contents of a ``leap-seconds.list`` file
+
+    Returns
+    -------
+    expiry: datetime.datetime
+        expiration date of the leap second file
+    """
+    lines = contents.splitlines()
+    # find line with file expiration as seconds since the NTP epoch
+    secs = [re.findall(r"\d+", l) for l in lines if l.startswith("#@")]
+    if (len(secs) != 1) or not secs[0]:
+        raise ValueError("Invalid leap second file: no expiration date")
+    # verify the leap second table (NTP time and TAI-UTC)
+    table = np.loadtxt(lines, ndmin=2)
+    if (table.shape[0] == 0) or (table.shape[1] != 2):
+        raise ValueError("Invalid leap second file: invalid table")
+    if not np.all(np.isfinite(table)):
+        raise ValueError("Invalid leap second file: non-finite values")
+    if np.any(np.diff(table[:, 0]) <= 0) or np.any(np.diff(table[:, 1]) < 0):
+        raise ValueError("Invalid leap second file: table is not increasing")
+    # return the expiration date
+    network_time = datetime.datetime(*_ntp_epoch)
+    return network_time + datetime.timedelta(seconds=int(secs[0][-1]))
+
+
+# PURPOSE: check if the leap second file is still valid
+def _check_leap_seconds(leap_file: str | pathlib.Path):
+    """
+    Checks if a leap second file has expired and attempts to update it
+
+    Warns if the file has expired and could not be updated
+
+    Parameters
+    ----------
+    leap_file: str or pathlib.Path
+        path to ``leap-seconds.list`` file
+    """
+    leap_file = pathlib.Path(leap_file).expanduser().absolute()
+    today = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    expiry = _leap_seconds_expiry(leap_file.read_text(encoding="utf8"))
+    # leap second file is still valid
+    if expiry >= today:
+        return
+    # attempt to update the expired leap second file
+    logging.info(f"Leap second file expired on {expiry:%Y-%m-%d}: updating")
+    update_leap_seconds(local=leap_file)
+    expiry = _leap_seconds_expiry(leap_file.read_text(encoding="utf8"))
+    if expiry < today:
+        warnings.warn(
+            f"Leap second file {leap_file} expired on {expiry:%Y-%m-%d} "
+            "and could not be updated: any leap seconds announced since "
+            "then are not included. Update the file with "
+            "timescale.time.update_leap_seconds()",
+            UserWarning,
+            stacklevel=4,
+        )
+
+
 # PURPOSE: connects to servers and downloads leap second files
 def update_leap_seconds(
-    timeout: int | None = 20, verbose: bool = False, mode: oct = 0o775
+    timeout: int | None = 20,
+    verbose: bool = False,
+    mode: oct = 0o775,
+    local: str | pathlib.Path | None = None,
 ):
     """
     Connects to servers to download leap-seconds.list files from NIST servers
@@ -1576,6 +1729,9 @@ def update_leap_seconds(
     - https://hpiers.obspm.fr/iers/bul/bulc/ntp/leap-seconds.list
     - https://data.iana.org/time-zones/data/leap-seconds.list
 
+    The local file is only replaced by a valid file with a later
+    expiration date
+
     Parameters
     ----------
     timeout: int or None, default 20
@@ -1584,63 +1740,80 @@ def update_leap_seconds(
         print file information about output file
     mode: oct, default 0o775
         permissions mode of output file
+    local: str, pathlib.Path or NoneType, default None
+        path to local ``leap-seconds.list`` file to update
+        (default is the file distributed with ``timescale``)
+
+    Returns
+    -------
+    updated: bool
+        local file is as recent as the latest version on the servers
     """
     # local version of file
-    FILE = "leap-seconds.list"
-    LOCAL = timescale.utilities.get_data_path(["data", FILE])
-    HASH = timescale.utilities.get_hash(LOCAL)
-
-    # try downloading from NIST Boulder ftp servers
-    HOST = ["ftp.boulder.nist.gov", "pub", "time", FILE]
+    f = "leap-seconds.list"
+    if local is None:
+        local = _leap_seconds_file
+    LOCAL = pathlib.Path(local).expanduser().absolute()
+    # expiration date of the local file
     try:
-        timescale.utilities.check_ftp_connection(HOST[0])
-        timescale.utilities.from_ftp(
-            HOST,
-            timeout=timeout,
-            local=LOCAL,
-            hash=HASH,
-            verbose=verbose,
-            mode=mode,
-        )
-    except Exception as exc:
-        logging.debug(traceback.format_exc())
-        pass
-    else:
-        return
+        current = _leap_seconds_expiry(LOCAL.read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        current = None
 
-    # try downloading from Paris Observatory IERS Centers
-    REMOTE = ["https://hpiers.obspm.fr", "iers", "bul", "bulc", "ntp", FILE]
-    try:
-        timescale.utilities.from_http(
-            REMOTE,
-            timeout=timeout,
-            local=LOCAL,
-            hash=HASH,
-            verbose=verbose,
-            mode=mode,
-        )
-    except Exception as exc:
-        logging.debug(traceback.format_exc())
-        pass
-    else:
-        return
-
-    # try downloading from Internet Assigned Numbers Authority (IANA)
-    REMOTE = ["https://data.iana.org", "time-zones", "data", FILE]
-    try:
-        timescale.utilities.from_http(
-            REMOTE,
-            timeout=timeout,
-            local=LOCAL,
-            hash=HASH,
-            verbose=verbose,
-            mode=mode,
-        )
-    except Exception as exc:
-        logging.debug(traceback.format_exc())
-        pass
-    else:
-        return
+    # remote servers and mirrors
+    mirrors = [
+        # NIST Boulder ftp servers
+        ("ftp", ["ftp.boulder.nist.gov", "pub", "time", f]),
+        # Paris Observatory IERS Centers
+        ("http", ["https://hpiers.obspm.fr", "iers", "bul", "bulc", "ntp", f]),
+        # Internet Assigned Numbers Authority (IANA)
+        ("http", ["https://data.iana.org", "time-zones", "data", f]),
+    ]
+    # a server was reached but had no newer file
+    reached = False
+    for protocol, HOST in mirrors:
+        # try downloading and validating the remote file
+        try:
+            if protocol == "ftp":
+                timescale.utilities.check_ftp_connection(
+                    HOST[0], timeout=timeout
+                )
+                buffer = timescale.utilities.from_ftp(
+                    HOST, timeout=timeout, verbose=verbose
+                )
+            else:
+                buffer = timescale.utilities.from_http(
+                    HOST, timeout=timeout, verbose=verbose
+                )
+            contents = buffer.read().decode("utf8")
+            expiry = _leap_seconds_expiry(contents)
+        except Exception:
+            logging.debug(traceback.format_exc())
+            continue
+        # check if the remote file is newer than the local file
+        if (current is not None) and (expiry <= current):
+            reached = True
+            continue
+        # write to a temporary file and then replace the local file
+        temp = LOCAL.with_name(f".{LOCAL.name}.tmp")
+        try:
+            LOCAL.parent.mkdir(mode=mode, parents=True, exist_ok=True)
+            temp.write_text(contents, encoding="utf8")
+            temp.chmod(mode)
+            temp.replace(LOCAL)
+        except OSError as exc:
+            temp.unlink(missing_ok=True)
+            logging.warning(f"Unable to write {LOCAL}: {exc}")
+            return False
+        logging.info(f"{posixpath.join(*HOST)} -->\n\t{LOCAL}")
+        return True
+    # no newer file is available
+    if reached:
+        logging.info(f"{LOCAL} is up to date")
+        return True
+    # unable to download from any server
+    logging.warning(f"Unable to download {f} from any server")
+    return False
 
 
 # PURPOSE: check if the delta time file is still valid

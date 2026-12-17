@@ -78,3 +78,24 @@ def test_read_finals():
     assert np.all(np.isfinite(P['x'])) & np.all(np.isfinite(P['y']))
     # check that there are more predicted values than observed values
     assert np.max(P['MJD']) > np.max(I['MJD'])
+
+# PURPOSE: validity flags for 2015 mean pole outside of the table dates
+@pytest.mark.parametrize("fill_value", [np.nan, 0.0])
+def test_mean_pole_2015_flags(fill_value):
+    table = np.loadtxt(timescale.eop._mean_pole_file)
+    # epochs before 1975, within the table and after the end of the table
+    epochs = np.array([1970.0, 2000.0, table[-1, 0] + 10.0])
+    x, y, flag = timescale.eop.iers_mean_pole(epochs, '2015',
+        fill_value=fill_value)
+    assert np.all(flag == [False, True, False])
+    assert np.all(np.isfinite(x[flag])) and np.all(np.isfinite(y[flag]))
+
+# PURPOSE: mirror fallback for mean pole files when servers are unreachable
+def test_update_mean_pole_fallback(monkeypatch):
+    def unreachable(*args, **kwargs):
+        raise RuntimeError('unreachable')
+    monkeypatch.setattr(timescale.utilities, 'from_ftp', unreachable)
+    monkeypatch.setattr(timescale.utilities, 'from_http', unreachable)
+    # should try every mirror and then raise a RuntimeError
+    with pytest.raises(RuntimeError, match='Unable to download'):
+        timescale.eop.update_mean_pole()

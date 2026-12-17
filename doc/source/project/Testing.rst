@@ -3,14 +3,14 @@ Testing
 =======
 
 ``timescale`` uses the ``pytest`` framework to run tests and verify outputs.
-Running the test suite requires a `dev installation <../getting_started/Install.html>`_ of the ``timescale`` package to include all of the optional dependencies.
+Running the test suite requires a :ref:`dev installation <development-install>` of the ``timescale`` package to include all of the optional dependencies.
 
 .. code-block:: bash
 
     python -m pip install --editable '.[dev]'
 
 Running the Test Suite
-^^^^^^^^^^^^^^^^^^^^^^
+======================
 
 Using the ``pytest`` command:
 
@@ -22,25 +22,25 @@ Using ``pixi``:
 
 .. code-block:: bash
 
-    pixi run test 
+    pixi run test
 
 The test suite is run in verbose mode as a default.
 
 Coverage Reports
-^^^^^^^^^^^^^^^^
+----------------
 
 Coverage reports can be generated using the ``pytest-cov`` plugin (which is installed with the dev installation).
 
 .. code-block:: bash
 
-    pytest --cov timescale --cov-report=term 
+    pytest --cov timescale --cov-report=term
 
 .. code-block:: bash
 
-    pixi run test "--cov ../timescale --cov-report=term"
+    pixi run coverage
 
 Parallelization
-^^^^^^^^^^^^^^^
+---------------
 
 As a default, the ``pytest`` suite is run in parallel using the ``pytest-xdist`` plugin (which is also installed with the dev installation).
 To run in series and disable parallelization, set the number of processes to 0:
@@ -53,8 +53,11 @@ To run in series and disable parallelization, set the number of processes to 0:
 
     pixi run test "-n 0"
 
+.. _ci-testing:
+
 Continuous Integration
-^^^^^^^^^^^^^^^^^^^^^^
+======================
+
 We use `GitHub Actions <https://github.com/pyTMD/timescale/actions>`_ continuous integration (CI) services to build and test the project on Linux (``ubuntu-latest``), Mac (``macos-latest``), and Windows (``windows-latest``) Operating Systems.
 The configuration files for this service are in the `GitHub workflows <https://github.com/pyTMD/timescale/tree/main/.github/workflows>`_ directory.
 Most of the workflows use ``pixi`` to install the required dependencies and build the custom environment.
